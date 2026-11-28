@@ -42,7 +42,8 @@ a{color:var(--acc)}
 .between{justify-content:space-between}
 .wrap{flex-wrap:wrap}
 .col{display:flex;flex-direction:column;gap:8px}
-.grow{flex:1}
+.grow{flex:1;min-width:0}
+input[type=date]{min-width:0;-webkit-appearance:none;appearance:none;min-height:46px}
 button,.btn{font:inherit;font-weight:700;font-size:14px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:9px 13px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:6px;justify-content:center;line-height:1.1}
 button:disabled{opacity:.55;cursor:default}
 .primary{background:var(--acc);color:var(--acc-ink);border-color:var(--acc)}
@@ -149,13 +150,19 @@ function today(){return new Date().toISOString().slice(0,10)}
 function toast(m){const t=document.getElementById("toast");t.textContent=m;t.classList.add("show");clearTimeout(toast._t);toast._t=setTimeout(()=>t.classList.remove("show"),2800)}
 function dv(id,def){return S.d[id]!==undefined?S.d[id]:def}
 function place(t){return t.city?`${t.city}, ${t.country}`:t.country}
-function hotelPoint(t){return t.chosenHotel?`${t.chosenHotel.name}, ${place(t)}`:place(t)}
+function stays(t){const c=t&&t.chosenHotel;if(!c)return[];return Array.isArray(c)?c:(c.name?[{id:slug(c.name),...c}]:[])}
+function hotelPoint(t){const st=stays(t);return st.length?`${st[0].name}, ${place(t)}`:place(t)}
+function safeUrl(u){try{const x=new URL(String(u||"").trim());return /^https?:$/.test(x.protocol)?x.href:""}catch(e){return""}}
+function hostOf(u){try{return new URL(u).hostname.replace(/^www\./,"")}catch(e){return""}}
+function nameFromUrl(u){try{const x=new URL(u),segs=x.pathname.split("/").filter(Boolean);let q=segs[segs.length-1]||"";
+  q=decodeURIComponent(q).replace(/\.(\w{2}(-\w{2})?\.)?html?$/i,"").replace(/[-_+]+/g," ").trim();
+  if(!q||/^\d+$/.test(q)||q.length<3)return hostOf(u);return q.replace(/(^|\s)\p{L}/gu,c=>c.toUpperCase())}catch(e){return""}}
 function endDate(t){return addDays(t.startDate,t.nights)}
 const ls={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}}};
 function tripLink(id){return `${location.origin}${location.pathname}#trip-${id}`}
 
 /* ---------- Посилання на сервіси ---------- */
-function bookingUrl(t,q){return `https://www.booking.com/searchresults.uk.html?ss=${enc(q||place(t))}&checkin=${t.startDate}&checkout=${endDate(t)}&group_adults=${t.adults||2}&group_children=${t.kids||0}&no_rooms=1`}
+function bookingUrl(t,q,ci,co){return `https://www.booking.com/searchresults.uk.html?ss=${enc(q||place(t))}&checkin=${ci||t.startDate}&checkout=${co||endDate(t)}&group_adults=${t.adults||2}&group_children=${t.kids||0}&no_rooms=1`}
 function mapsSearch(q){return `https://www.google.com/maps/search/?api=1&query=${enc(q)}`}
 function mapsDir(o,d,mode){return `https://www.google.com/maps/dir/?api=1&origin=${enc(o)}&destination=${enc(d)}&travelmode=${mode}`}
 function gFlights(from,to,d1,d2){return `https://www.google.com/travel/flights?q=${enc(`Flights from ${from} to ${to} on ${d1} through ${d2}`)}`}
@@ -189,6 +196,7 @@ function supaData(sb){
     async preview(id){return chk(await sb.rpc("trip_preview",{code:id}))},
     async createTrip(t){const{id,members,ownerId,chosenHotel,...data}=t;chk(await sb.from("trips").insert({id,data,members:[S.uid],owner_id:S.uid}));kick()},
     async setHotel(id,hh){chk(await sb.from("trips").update({chosen_hotel:hh,updated_at:new Date().toISOString()}).eq("id",id));kick()},
+    async updateTrip(id,data){chk(await sb.from("trips").update({data,updated_at:new Date().toISOString()}).eq("id",id));kick()},
     async deleteTrip(id){chk(await sb.from("trips").delete().eq("id",id));kick()},
     async joinTrip(code){const ok=chk(await sb.rpc("join_trip",{code}));kick();return ok},
     async leaveTrip(id){chk(await sb.rpc("leave_trip",{code:id}));kick()},
@@ -212,6 +220,7 @@ function localData(){
     async preview(id){const t=st.trips[id];return t?{...C(t),members_count:t.members.length}:null},
     async createTrip(t){st.trips[t.id]=C(t);save()},
     async setHotel(id,hh){st.trips[id].chosenHotel=hh;save()},
+    async updateTrip(id,data){Object.assign(st.trips[id],C(data));save()},
     async deleteTrip(id){delete st.trips[id];save()},
     async joinTrip(id){const t=st.trips[id];if(!t)return false;if(!t.members.includes(S.uid))t.members.push(S.uid);save();return true},
     async leaveTrip(id){const t=st.trips[id];t.members=t.members.filter(m=>m!==S.uid);save()},
@@ -255,7 +264,7 @@ async function run(key,fn){if(S.busy[key])return;S.busy[key]=true;S.err[key]=nul
   S.busy[key]=false;render()}
 function ctx(t){
   let s=`Країна: ${t.country}${t.city?`; місто/регіон: ${t.city}`:""}. Дати: ${t.startDate} — ${endDate(t)} (${t.nights} ночей). Мандрівники: ${t.adults} дорослих${t.kids?`, ${t.kids} дітей`:""}. Формат: ${FORMATS[t.format]||t.format}. Рівень бюджету: ${BUDGETS[t.budgetLevel]||""}${t.budgetTotal?`, загальний бюджет ~${t.budgetTotal} EUR на всіх`:""}. Звідки їдуть: ${t.fromCity||"Київ"}, Україна.`;
-  if(t.chosenHotel)s+=` Обраний готель: ${t.chosenHotel.name} (${t.chosenHotel.area||""}${t.chosenHotel.lat?`, координати ${t.chosenHotel.lat},${t.chosenHotel.lng}`:""}).`;
+  const st=stays(t);if(st.length)s+=` Обрані готелі: ${st.map(x=>`${x.name} (${x.area||""}${x.checkin?`, ${x.checkin}—${x.checkout}`:""}${isFinite(parseFloat(x.lat))?`, координати ${x.lat},${x.lng}`:""})`).join("; ")}.`;
   return s}
 
 /* ---------- Запуск і вхід ---------- */
@@ -302,7 +311,7 @@ async function afterLogin(user){
 function teardown(){if(S.listUnsub)S.listUnsub();S.listUnsub=null;if(S.tripUnsub)S.tripUnsub();S.tripUnsub=null;S.trips=[];S.tripsLoaded=false;S.trip=null;S.names={}}
 function openTrip(id){
   if(S.tripUnsub)S.tripUnsub();
-  Object.assign(S,{tripId:id,trip:null,preview:null,tripMissing:false,parts:{},votes:{},notes:[],view:"trip",confirmDel:false});
+  Object.assign(S,{tripId:id,trip:null,preview:null,tripMissing:false,parts:{},votes:{},notes:[],view:"trip",confirmDel:false,editing:false});
   try{if(location.hash!=="#trip-"+id)location.hash="trip-"+id}catch(e){}
   let first=true;
   S.tripUnsub=S.data.watchTrip(id,{
@@ -373,7 +382,7 @@ function vHome(){
    :S.trips.length?S.trips.map(t=>`<div class="card tripcard" data-a="open" data-v="${h(t.id)}">
       <div class="row between"><h3>${h(t.title)}</h3><span class="badge">${h(fmtD(t.startDate))} – ${h(fmtD(endDate(t)))}</span></div>
       <p class="muted">${h(t.country)} · ${t.nights} ноч. · ${h(FORMATS[t.format]||"")} · 👥 ${(t.members||[]).length}</p>
-      ${t.chosenHotel?`<p class="small">🏨 ${h(t.chosenHotel.name)}</p>`:""}</div>`).join("")
+      ${stays(t).length?`<p class="small">🏨 ${h(stays(t).map(x=>x.name).join(" · "))}</p>`:""}</div>`).join("")
    :`<div class="empty"><div style="font-size:42px">🧳</div><p>Ще немає подорожей.<br>Створіть першу!</p></div>`;
   return `${topbar(S.demo?`<span class="badge warm">демо</span>`:`<button class="ghost small" data-a="logout">Вийти</button>`)}
   <div class="card hero">
@@ -425,7 +434,7 @@ function vWizard(){
 }
 
 /* ----- Подорож ----- */
-function tripHead(t){return `<div class="card hero" style="margin-top:8px"><h1 style="font-size:23px">${h(t.title||t.city||t.country)}</h1>
+function tripHead(t,edit){return `<div class="card hero" style="margin-top:8px"><div class="row between"><h1 style="font-size:23px">${h(t.title||t.city||t.country)}</h1>${edit?`<button data-a="editTrip" style="background:rgba(255,255,255,.18);color:#fff;border-color:rgba(255,255,255,.35)">✏️ Змінити</button>`:""}</div>
    <p class="muted">${h(t.country)} · ${h(fmtD(t.startDate))} – ${h(fmtD(endDate(t)))} · ${t.nights} ноч. · ${t.adults} дор.${t.kids?` + ${t.kids} діт.`:""}</p>
    <p class="muted">${h(FORMATS[t.format]||"")} · ${h(BUDGETS[t.budgetLevel]||"")}${t.budgetTotal?` · ~€${h(t.budgetTotal)}`:""} · 👥 ${t.members?t.members.length:(t.members_count||1)}</p></div>`}
 function vTrip(){
@@ -436,7 +445,8 @@ function vTrip(){
   }
   const tabs=`<div class="tabs">${TABS.map(([k,v])=>`<button class="tab ${S.tab===k?"sel":""}" data-a="tab" data-v="${k}">${v}</button>`).join("")}</div>`;
   const body={hotel:tHotel,logi:tLogi,plan:tPlan,food:tFood,shops:tShops,tips:tTips,people:tPeople}[S.tab](t);
-  return back+tripHead(t)+tabs+body+(S.tab!=="people"?notesBlock(S.tab):"");
+  if(S.editing)return back+vEdit(t);
+  return back+tripHead(t,true)+tabs+body+(S.tab!=="people"?notesBlock(S.tab):"");
 }
 
 /* Закладки */
@@ -447,8 +457,8 @@ function saveBtn(kind,id){const on=mine(kind).includes(id),c=cnt(kind,id);return
 /* Схема-мапа */
 function miniMap(pts,kind){
   const t=S.trip;const P=pts.map((p,i)=>({...p,n:i+1})).filter(p=>isFinite(num(p.lat))&&isFinite(num(p.lng)));
-  const H=t.chosenHotel&&isFinite(num(t.chosenHotel.lat))?{lat:num(t.chosenHotel.lat),lng:num(t.chosenHotel.lng),hotel:true}:null;
-  const all=H?[...P,H]:P;if(all.length<2)return"";
+  const HS=stays(t).filter(x=>isFinite(num(x.lat))&&isFinite(num(x.lng))).map(x=>({lat:num(x.lat),lng:num(x.lng)}));
+  const all=[...P,...HS];if(all.length<2)return"";
   const lats=all.map(p=>num(p.lat)),lngs=all.map(p=>num(p.lng));
   const lat0=(Math.min(...lats)+Math.max(...lats))/2,k=Math.cos(lat0*Math.PI/180);
   const xs=lngs.map(l=>l*k),minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...lats),maxY=Math.max(...lats);
@@ -458,23 +468,43 @@ function miniMap(pts,kind){
   const km=((maxX-minX)*111).toFixed(1);
   let g="";for(let i=1;i<6;i++){g+=`<line x1="${i*W/6}" y1="0" x2="${i*W/6}" y2="${HH}" stroke="currentColor" opacity=".07"/>`;if(i<4)g+=`<line x1="0" y1="${i*HH/4}" x2="${W}" y2="${i*HH/4}" stroke="currentColor" opacity=".07"/>`}
   const dots=P.map(p=>`<g data-a="jump" data-v="${kind}-${p.n-1}" style="cursor:pointer"><circle cx="${X(p).toFixed(1)}" cy="${Y(p).toFixed(1)}" r="11" fill="var(--warm)" stroke="var(--card)" stroke-width="2"/><text x="${X(p).toFixed(1)}" y="${(Y(p)+4).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="800" fill="#fff">${p.n}</text></g>`).join("");
-  const hd=H?`<g><rect x="${(X(H)-13).toFixed(1)}" y="${(Y(H)-13).toFixed(1)}" width="26" height="26" rx="7" fill="var(--acc)" stroke="var(--card)" stroke-width="2"/><text x="${X(H).toFixed(1)}" y="${(Y(H)+5).toFixed(1)}" text-anchor="middle" font-size="14">🏨</text></g>`:"";
+  const hd=HS.map(H=>`<g><rect x="${(X(H)-13).toFixed(1)}" y="${(Y(H)-13).toFixed(1)}" width="26" height="26" rx="7" fill="var(--acc)" stroke="var(--card)" stroke-width="2"/><text x="${X(H).toFixed(1)}" y="${(Y(H)+5).toFixed(1)}" text-anchor="middle" font-size="14">🏨</text></g>`).join("");
   return `<svg class="map" viewBox="0 0 ${W} ${HH}" role="img" aria-label="Схема розташування" style="color:var(--ink)">${g}${dots}${hd}</svg>
-  <p class="muted small" style="margin-top:4px">Схема розташування (≈${km} км по ширині)${H?" · 🏨 — ваш готель":""}. Натисніть номер, щоб перейти до місця.</p>`;
+  <p class="muted small" style="margin-top:4px">Схема розташування (≈${km} км по ширині)${HS.length?` · 🏨 — ${HS.length>1?"ваші готелі":"ваш готель"}`:""}. Натисніть номер, щоб перейти до місця.</p>`;
 }
 
 /* ----- Готель ----- */
+function isChosen(t,id){return stays(t).some(x=>x.id===id)}
+function stayCard(t,x,i){
+  const url=x.url||bookingUrl(t,x.name+", "+place(t),x.checkin,x.checkout);
+  return `<div class="card" style="border-color:var(--acc)"><div class="row between"><span class="badge">✅ Готель ${stays(t).length>1?i+1:""}</span>${x.url?`<span class="muted small">${h(hostOf(x.url))}</span>`:""}</div>
+    <h3 style="margin-top:6px">${h(x.name)}</h3>${x.area||x.pricePerNight?`<p class="muted">${h(x.area||"")}${x.pricePerNight?` · ~€${h(x.pricePerNight)}/ніч`:""}</p>`:""}
+    <div class="row" style="margin-top:8px"><div class="grow"><label for="ci-${h(x.id)}" style="margin-top:0">Заїзд</label><input type="date" id="ci-${h(x.id)}" data-stay="${h(x.id)}" data-f="checkin" value="${h(x.checkin||t.startDate)}"></div>
+     <div class="grow"><label for="co-${h(x.id)}" style="margin-top:0">Виїзд</label><input type="date" id="co-${h(x.id)}" data-stay="${h(x.id)}" data-f="checkout" value="${h(x.checkout||endDate(t))}"></div></div>
+    <div class="btns"><a class="btn primary" target="_blank" rel="noopener" href="${h(url)}">${x.url?"Відкрити посилання ↗":"Бронювати на Booking ↗"}</a>
+    <a class="btn" target="_blank" rel="noopener" href="${mapsSearch(x.name+", "+place(t))}">Мапа ↗</a><button class="ghost danger" data-a="unchoose" data-v="${h(x.id)}">Прибрати</button></div></div>`;
+}
 function tHotel(t){
-  const p=S.parts.hotels||{},prefs=p.prefs||{};
+  const p=S.parts.hotels||{},prefs=p.prefs||{},st=stays(t);
   const defNight=t.budgetTotal?Math.max(20,Math.round((num(t.budgetTotal,0)*0.45)/Math.max(1,t.nights))):({econ:50,mid:90,comfort:150,lux:300}[t.budgetLevel]||90);
   const areas=S.d.hAreas||prefs.areas||[];
-  const chosen=t.chosenHotel?`<div class="card" style="border-color:var(--acc)"><span class="badge">✅ Обраний готель</span>
-    <h3 style="margin-top:6px">${h(t.chosenHotel.name)}</h3><p class="muted">${h(t.chosenHotel.area||"")}${t.chosenHotel.pricePerNight?` · ~€${h(t.chosenHotel.pricePerNight)}/ніч`:""}</p>
-    <div class="btns"><a class="btn primary" target="_blank" rel="noopener" href="${bookingUrl(t,t.chosenHotel.name+", "+place(t))}">Бронювати на Booking ↗</a>
-    <a class="btn" target="_blank" rel="noopener" href="${mapsSearch(hotelPoint(t))}">Мапа ↗</a><button class="ghost danger" data-a="unchoose">Скасувати вибір</button></div></div>`:"";
+  const chosen=st.length?`<h2 style="margin:14px 2px 2px">Обрані готелі (${st.length})</h2><p class="muted" style="margin:0 2px">Можна обрати кілька — наприклад, для різних міст чи частин поїздки. Вкажіть дати для кожного.</p>${st.map((x,i)=>stayCard(t,x,i)).join("")}`:"";
+  const my=(S.parts.myhotels||{}).items||[];
+  const myList=my.length?`<h2 style="margin:16px 2px 4px">Додані учасниками</h2>`+my.map((x,i)=>`<div class="card" id="it-my-${i}">
+     <div class="row between"><h3>${h(x.name)}</h3><span class="muted small">${h(hostOf(x.url))}</span></div>
+     <p class="muted">Додав(ла): ${h(nm(x.by))}</p>${x.note?`<p>${h(x.note)}</p>`:""}
+     <div class="btns">${saveBtn("hotels",x.id)}
+      <button class="${isChosen(t,x.id)?"primary":""}" data-a="chooseMy" data-v="${h(x.id)}">${isChosen(t,x.id)?"✅ Обрано":"Обрати"}</button>
+      <a class="btn" target="_blank" rel="noopener" href="${h(x.url)}">Відкрити ↗</a>
+      ${x.by===S.uid||t.ownerId===S.uid?`<button class="ghost danger" data-a="delMy" data-v="${h(x.id)}">Видалити</button>`:""}</div></div>`).join(""):"";
+  const addForm=`<div class="card"><h3>🔗 Додати свій готель</h3><p class="muted">Знайшли щось на Booking, Airbnb чи сайті готелю? Вставте посилання — побачать усі учасники.</p>
+   <label for="myUrl">Посилання</label><input id="myUrl" type="url" inputmode="url" placeholder="https://www.booking.com/hotel/…" value="${h(dv("myUrl",""))}">
+   <label for="myHName">Назва <span class="muted">(можна не заповнювати)</span></label><input id="myHName" placeholder="${h(nameFromUrl(S.d.myUrl||"")||"Напр. Hotel Praktik Rambla")}" value="${h(dv("myHName",""))}">
+   <label for="myNote">Коментар</label><input id="myNote" placeholder="Напр. гарний вид, сніданок включено" value="${h(dv("myNote",""))}">
+   <div class="btns"><button class="primary" data-a="addMy">Додати</button></div></div>`;
   const items=p.items||[];
-  const list=items.length?`<div class="card"><h3>Підбірка готелів</h3>${p.areaAdvice?`<p>${h(p.areaAdvice)}</p>`:""}${miniMap(items,"hotel")}</div>
-   ${items.map((x,i)=>{const id=slug(x.name),isC=t.chosenHotel&&t.chosenHotel.name===x.name;return `<div class="card" id="it-hotel-${i}">
+  const list=items.length?`<div class="card"><h3>Підбірка готелів від AI</h3>${p.areaAdvice?`<p>${h(p.areaAdvice)}</p>`:""}${miniMap(items,"hotel")}</div>
+   ${items.map((x,i)=>{const id=slug(x.name),isC=isChosen(t,id);return `<div class="card" id="it-hotel-${i}">
      <div class="row between"><h3>${i+1}. ${h(x.name)}</h3>${x.stars?`<span class="badge warm">${"★".repeat(Math.min(5,Math.round(num(x.stars,0))))}</span>`:""}</div>
      <p class="muted">${h(x.area||"")}${x.pricePerNight?` · ~€${h(x.pricePerNight)}/ніч`:""}${x.rating?` · оцінка ~${h(x.rating)}`:""}</p>
      <p>${h(x.why||"")}</p>
@@ -483,14 +513,34 @@ function tHotel(t){
       <a class="btn" target="_blank" rel="noopener" href="${bookingUrl(t,x.name+", "+place(t))}">Booking ↗</a>
       <a class="btn" target="_blank" rel="noopener" href="${mapsSearch(x.name+", "+place(t))}">Мапа ↗</a></div></div>`}).join("")}
    <p class="muted small">Підбірку робить AI на основі власних знань: ціни та оцінки орієнтовні. Актуальні ціни й наявність перевіряйте на Booking.</p>`:"";
-  return `${chosen}
-  <div class="card"><h3>${items.length?"Уточнити підбірку":"Підберемо готель"}</h3>
+  return `${chosen}${myList}${addForm}
+  <div class="card"><h3>${items.length?"Уточнити підбірку AI":"✨ Підберемо готель"}</h3>
    <label for="hNight">Бюджет за ніч (за номер), €</label><input id="hNight" type="number" inputmode="numeric" value="${h(dv("hNight",prefs.perNight||defNight))}">
    <label>Розташування</label><div class="chips">${AREAS.map(a=>`<button class="chip ${areas.includes(a)?"sel":""}" data-a="hArea" data-v="${h(a)}">${h(a)}</button>`).join("")}</div>
-   <label for="hWish">Інші побажання</label><input id="hWish" placeholder="Напр. басейн, сніданок, парковка" value="${h(dv("hWish",prefs.wish||""))}">
+   <label for="hWish">Інші побажання</label><input id="hWish" placeholder="Напр. басейн, сніданок, парковка, два міста" value="${h(dv("hWish",prefs.wish||""))}">
    <div class="btns"><button class="primary" data-a="genHotels" ${S.busy.hotels||!S.aiOn?"disabled":""}>${S.busy.hotels?spin("Підбираю…"):"✨ Підібрати готелі"}</button>
    <a class="btn" target="_blank" rel="noopener" href="${bookingUrl(t)}">Усі варіанти на Booking ↗</a></div>
    ${errBox("hotels")}${aiOff()}</div>${list}`;
+}
+
+/* ----- Редагування подорожі ----- */
+function vEdit(t){
+  const e=S.ed;
+  return `<div class="card"><h2>✏️ Дані подорожі</h2>
+   <label for="edCountry">Країна</label><input id="edCountry" list="countries" value="${h(dv("edCountry",t.country))}"><datalist id="countries">${COUNTRIES.map(c=>`<option value="${h(c)}">`).join("")}</datalist>
+   <label for="edCity">Місто або регіон</label><input id="edCity" value="${h(dv("edCity",t.city||""))}">
+   <div class="row"><div class="grow"><label for="edStart">Дата початку</label><input id="edStart" type="date" value="${h(dv("edStart",t.startDate))}"></div>
+   <div class="grow"><label for="edNights">Ночей</label><input id="edNights" type="number" min="1" max="30" inputmode="numeric" value="${h(dv("edNights",String(t.nights)))}"></div></div>
+   <p class="muted small">Повернення: ${h(fmtD(addDays(dv("edStart",t.startDate),Math.max(1,Math.round(num(dv("edNights",t.nights),t.nights))))))}</p>
+   <div class="row"><div class="grow"><label for="edAdults">Дорослі</label><input id="edAdults" type="number" min="1" max="20" inputmode="numeric" value="${h(dv("edAdults",String(t.adults)))}"></div>
+   <div class="grow"><label for="edKids">Діти</label><input id="edKids" type="number" min="0" max="10" inputmode="numeric" value="${h(dv("edKids",String(t.kids||0)))}"></div></div>
+   <label for="edFrom">Звідки виїжджаєте</label><input id="edFrom" value="${h(dv("edFrom",t.fromCity||""))}">
+   <label>Бюджет</label>${chips("budgetLevel",BUDGETS,e.budgetLevel,"ed")}
+   <label for="edBudget">Загальний бюджет на всіх, €</label><input id="edBudget" type="number" min="0" inputmode="numeric" value="${h(dv("edBudget",t.budgetTotal?String(t.budgetTotal):""))}">
+   <label>Формат</label>${chips("format",FORMATS,e.format,"ed")}
+   <label>Інтенсивність</label>${chips("intensity",INTENSITY,e.intensity,"ed")}
+   <p class="muted small" style="margin-top:10px">Після зміни дат чи кількості людей оновіть підбірки (готелі, план) — AI врахує нові дані.</p>
+   <div class="btns"><button class="primary" data-a="saveTrip" ${S.busy.edit?"disabled":""}>${S.busy.edit?spin("Зберігаю…"):"Зберегти"}</button><button data-a="cancelEdit">Скасувати</button></div>${errBox("edit")}</div>`;
 }
 
 /* ----- Логістика ----- */
@@ -512,7 +562,7 @@ function tLogi(t){
   return `<div class="card"><h3>Як добираємось?</h3>
    <label for="lFrom">Звідки</label><input id="lFrom" value="${h(from)}">
    <label>Спосіб</label><div class="chips">${Object.entries(MODES).map(([k,v])=>`<button class="chip ${mode===k?"sel":""}" data-a="logMode" data-v="${k}">${v}</button>`).join("")}</div>
-   ${mode==="transfer"||mode==="car"?`<p class="muted small" style="margin-top:8px">Пункт призначення: ${t.chosenHotel?"ваш обраний готель":"центр міста (оберіть готель для точнішого маршруту)"}.</p>`:""}
+   ${mode==="transfer"||mode==="car"?`<p class="muted small" style="margin-top:8px">Пункт призначення: ${stays(t).length?`готель ${h(stays(t)[0].name)}`:"центр міста (оберіть готель для точнішого маршруту)"}.</p>`:""}
    <div class="btns"><button class="primary" data-a="genLogi" ${S.busy.logi||!S.aiOn?"disabled":""}>${S.busy.logi?spin("Шукаю варіанти…"):"✨ Показати варіанти"}</button></div>
    ${errBox("logi")}${aiOff()}</div>${out}`;
 }
@@ -534,7 +584,7 @@ function tPlan(t){
    <label for="pDays">Скільки днів</label><input id="pDays" type="number" min="1" max="14" inputmode="numeric" value="${h(days)}">
    <label>Формат</label>${chips("pFormat",FORMATS,fmt,"pset")}
    <label>Інтенсивність</label>${chips("pInt",INTENSITY,int,"pset")}
-   <p class="muted small" style="margin-top:8px">План на кожен день з 10:00 до 21:00${t.chosenHotel?`, від готелю ${h(t.chosenHotel.name)}`:""}.</p>
+   <p class="muted small" style="margin-top:8px">План на кожен день з 10:00 до 21:00${stays(t).length?`, від ${stays(t).length>1?"готелів":"готелю"} ${h(stays(t).map(x=>x.name).join(", "))}`:""}.</p>
    <div class="btns"><button class="primary" data-a="genPlan" ${S.busy.plan||!S.aiOn?"disabled":""}>${S.busy.plan?spin("Складаю план…"):has?"✨ Скласти заново":"✨ Скласти план"}</button></div>
    ${has?"":errBox("plan")}${aiOff()}</div>${plan}`;
 }
@@ -542,7 +592,7 @@ function tPlan(t){
 /* ----- Ресторани / Магазини ----- */
 function placesTab(t,key,title,btn){
   const p=S.parts[key]||{},items=p.items||[];
-  const head=`<div class="card"><h3>${title}</h3><p class="muted">${t.chosenHotel?`Поруч із готелем ${h(t.chosenHotel.name)}`:"Оберіть готель — і підбірка буде поруч із ним. Поки шукаю по місту"}${(S.parts.plan||{}).days?" та з урахуванням вашого плану":""}.</p>
+  const head=`<div class="card"><h3>${title}</h3><p class="muted">${stays(t).length?`Поруч із ${stays(t).length>1?"готелями":"готелем"} ${h(stays(t).map(x=>x.name).join(", "))}`:"Оберіть готель — і підбірка буде поруч із ним. Поки шукаю по місту"}${(S.parts.plan||{}).days?" та з урахуванням вашого плану":""}.</p>
    <label for="${key}Wish">Побажання</label><input id="${key}Wish" placeholder="${key==="food"?"Напр. місцева кухня, без м'яса, з видом":"Напр. вінтаж, сувеніри ручної роботи"}" value="${h(dv(key+"Wish",p.wish||""))}">
    <div class="btns"><button class="primary" data-a="gen" data-v="${key}" ${S.busy[key]||!S.aiOn?"disabled":""}>${S.busy[key]?spin("Шукаю…"):items.length?"✨ Оновити підбірку":btn}</button></div>${errBox(key)}${aiOff()}</div>`;
   if(!items.length)return head;
@@ -615,7 +665,7 @@ async function genLogi(){
 }
 function planPrompt(t,days,fmt,int){return `Ти — досвідчений тревел-планувальник. ${ctx(t)}
 Склади план поїздки на ${days} днів. Формат: ${FORMATS[fmt]}. Інтенсивність: ${INTENSITY[int]}.
-Правила: кожен день з 10:00 до 21:00; обов'язково обід і вечеря (конкретні заклади поруч з маршрутом); логічний маршрут без зайвих переїздів${t.chosenHotel?", старт і фініш біля готелю":""}; врахуй день прибуття і від'їзду; для дітей — паузи і дитячі активності; для релаксу — менше пунктів, довші перерви; для насиченого — більше пунктів. Описи короткі (до 20 слів).
+Правила: кожен день з 10:00 до 21:00; обов'язково обід і вечеря (конкретні заклади поруч з маршрутом); логічний маршрут без зайвих переїздів${stays(t).length?", старт і фініш біля готелю (якщо готелів кілька — біля того, де живуть у цей день)":""}; врахуй день прибуття і від'їзду; для дітей — паузи і дитячі активності; для релаксу — менше пунктів, довші перерви; для насиченого — більше пунктів. Описи короткі (до 20 слів).
 Схема JSON: {"note":"1-2 речення загальної ідеї","days":[{"day":1,"date":"${t.startDate}","theme":"тема дня","items":[{"time":"10:00","end":"11:30","title":"що робимо","desc":"коротко","place":"назва місця для пошуку на мапі","kind":"sight|museum|food|walk|rest|beach|shop|activity|transfer|night"}]}]}`}
 async function genPlan(){
   const t=S.trip,st=(S.parts.plan||{}).settings||{};
@@ -655,6 +705,11 @@ async function genTips(){
   await write("tips",()=>S.data.setPart(t.id,"tips",{sections:r.sections,at:Date.now()}));
 }
 
+function setStays(arr){const t=S.trip;S.trip={...t,chosenHotel:arr};render();return write("trip",()=>S.data.setHotel(t.id,arr)).catch(()=>{})}
+function toggleStay(x){const t=S.trip,cur=stays(t);
+  if(cur.some(s=>s.id===x.id)){setStays(cur.filter(s=>s.id!==x.id));return}
+  const last=cur[cur.length-1],ci=last&&last.checkout&&last.checkout<endDate(t)?last.checkout:t.startDate;
+  setStays([...cur,{...x,checkin:ci,checkout:endDate(t),by:S.uid}]).then(()=>toast(cur.length?"Готель додано до поїздки ✅":"Готель обрано ✅"))}
 /* ---------- Дії ---------- */
 const ACT={
   top:()=>window.scrollTo({top:0,behavior:"smooth"}),
@@ -688,10 +743,31 @@ const ACT={
   tab:v=>{S.tab=v;render()},
   hArea:v=>{const cur=S.d.hAreas||((S.parts.hotels||{}).prefs||{}).areas||[];S.d.hAreas=cur.includes(v)?cur.filter(x=>x!==v):[...cur,v];render()},
   genHotels:()=>run("hotels",genHotels),
-  choose:v=>{const x=((S.parts.hotels||{}).items||[])[+v];if(!x)return;const t=S.trip;
-    const hh={name:x.name,area:x.area||"",pricePerNight:x.pricePerNight||null,lat:num(x.lat,null),lng:num(x.lng,null),by:S.uid};
-    S.trip={...t,chosenHotel:hh};render();write("trip",()=>S.data.setHotel(t.id,hh)).then(()=>toast("Готель обрано ✅")).catch(()=>{})},
-  unchoose:()=>{const t=S.trip;S.trip={...t,chosenHotel:null};render();write("trip",()=>S.data.setHotel(t.id,null)).catch(()=>{})},
+  choose:v=>{const x=((S.parts.hotels||{}).items||[])[+v];if(!x)return;
+    toggleStay({id:slug(x.name),name:x.name,area:x.area||"",pricePerNight:x.pricePerNight||null,lat:num(x.lat,null),lng:num(x.lng,null)})},
+  chooseMy:v=>{const x=((S.parts.myhotels||{}).items||[]).find(i=>i.id===v);if(!x)return;toggleStay({id:x.id,name:x.name,url:x.url,area:"",pricePerNight:null,lat:null,lng:null})},
+  unchoose:v=>{const t=S.trip;setStays(stays(t).filter(x=>x.id!==v))},
+  addMy:()=>{const url=safeUrl(S.d.myUrl);if(!url){toast("Вставте коректне посилання (https://…)");return}
+    const t=S.trip,cur=((S.parts.myhotels||{}).items||[]);if(cur.some(x=>x.url===url)){toast("Це посилання вже додано");return}
+    const item={id:"u-"+rid(6),url,name:((S.d.myHName||"").trim()||nameFromUrl(url)||hostOf(url)).slice(0,120),note:(S.d.myNote||"").trim().slice(0,300),by:S.uid,at:Date.now()};
+    const items=[...cur,item];S.parts={...S.parts,myhotels:{items}};["myUrl","myHName","myNote"].forEach(k=>S.d[k]="");render();
+    write("myhotels",()=>S.data.setPart(t.id,"myhotels",{items})).then(()=>toast("Готель додано 🔗")).catch(()=>{})},
+  delMy:v=>{const t=S.trip,items=((S.parts.myhotels||{}).items||[]).filter(x=>x.id!==v);S.parts={...S.parts,myhotels:{items}};render();
+    write("myhotels",()=>S.data.setPart(t.id,"myhotels",{items})).catch(()=>{})},
+  editTrip:()=>{const t=S.trip;S.editing=true;S.ed={budgetLevel:t.budgetLevel||"mid",format:t.format||"friends",intensity:t.intensity||"balance"};
+    ["edCountry","edCity","edStart","edNights","edAdults","edKids","edFrom","edBudget"].forEach(k=>delete S.d[k]);render();window.scrollTo(0,0)},
+  ed:v=>{const[f,k]=v.split(":");S.ed[f]=k;render()},
+  cancelEdit:()=>{S.editing=false;render()},
+  saveTrip:()=>run("edit",async()=>{const t=S.trip,country=(dv("edCountry",t.country)||"").trim();if(!country)throw{message:"Вкажіть країну"};
+    const city=(dv("edCity",t.city||"")||"").trim(),startDate=dv("edStart",t.startDate);if(!/^\d{4}-\d{2}-\d{2}$/.test(startDate))throw{message:"Вкажіть дату початку"};
+    const{id,members,ownerId,chosenHotel,members_count,...old}=t;
+    const data={...old,country,city,title:city||country,startDate,
+      nights:Math.max(1,Math.min(30,Math.round(num(dv("edNights",t.nights),t.nights)))),
+      adults:Math.max(1,Math.min(20,Math.round(num(dv("edAdults",t.adults),t.adults)))),
+      kids:Math.max(0,Math.min(10,Math.round(num(dv("edKids",t.kids||0),0)))),
+      fromCity:(dv("edFrom",t.fromCity||"")||"").trim(),budgetTotal:Math.round(num(dv("edBudget",t.budgetTotal||""),0))||null,
+      budgetLevel:S.ed.budgetLevel,format:S.ed.format,intensity:S.ed.intensity};
+    await write("trip",()=>S.data.updateTrip(t.id,data));S.trip={...t,...data};S.editing=false;toast("Зміни збережено ✅")}),
   save:v=>{const i=v.indexOf("|"),kind=v.slice(0,i),id=v.slice(i+1),t=S.trip,me=S.votes[S.uid]||{},arr=me[kind]||[];
     const next={...me,[kind]:arr.includes(id)?arr.filter(x=>x!==id):[...arr,id]};S.votes={...S.votes,[S.uid]:next};render();
     write("vote",()=>S.data.setVote(t.id,next)).catch(()=>{})},
@@ -718,7 +794,12 @@ const ACT={
 
 /* ---------- Події ---------- */
 document.addEventListener("click",e=>{const b=e.target.closest("[data-a]");if(!b)return;const f=ACT[b.dataset.a];if(f){if(b.tagName==="A"&&b.getAttribute("href")==null)e.preventDefault();f(b.dataset.v,b,e)}});
-document.addEventListener("input",e=>{if(e.target.id)S.d[e.target.id]=e.target.value});
+document.addEventListener("input",e=>{if(e.target.id)S.d[e.target.id]=e.target.value;
+  if(e.target.id==="edStart"||e.target.id==="edNights"||e.target.id==="myUrl")render()});
+document.addEventListener("change",e=>{const el=e.target;if(!el.dataset||!el.dataset.stay||!S.trip)return;const v=el.value;if(!/^\d{4}-\d{2}-\d{2}$/.test(v))return;
+  const t=S.trip,arr=stays(t).map(x=>{if(x.id!==el.dataset.stay)return x;const y={checkin:t.startDate,checkout:endDate(t),...x,[el.dataset.f]:v};
+    if(y.checkout<=y.checkin){if(el.dataset.f==="checkin")y.checkout=addDays(y.checkin,1);else{toast("Дата виїзду має бути пізніше заїзду");render();return x}}return y});
+  delete S.d[el.id];setStays(arr)});
 document.addEventListener("keydown",e=>{if(e.key!=="Enter"||e.target.tagName!=="INPUT"||!e.target.id)return;const id=e.target.id;
   if(id==="joinCode")ACT.join();else if(id==="email")ACT.signIn();else if(id==="myName")ACT.saveName();else if(id.startsWith("note-"))ACT.addNote(id.slice(5))});
 window.addEventListener("hashchange",()=>{if(!S.uid)return;const m=(location.hash||"").match(/^#trip-([a-z0-9]+)$/);if(m&&m[1]!==S.tripId)openTrip(m[1]);else if(!m&&S.view==="trip")goHome()});
